@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>COW YouTube Relay</title>
+<style>html,body{margin:0;background:#111;color:#bbb;font:13px system-ui,sans-serif}#s{padding:6px 8px}#p{position:fixed;left:0;top:0;width:200px;height:200px}</style>
+</head><body>
+<div id="s">COW YouTube relay (Carolinas Open World radio). Status: <span id="st">loading</span></div>
+<div id="p"></div>
+<script>
+// COW YouTube relay v1. A game opened from a downloaded file (file://) has no web address, so YouTube refuses to play
+// inside it (error 153). The game loads this https page in a hidden frame and drives the YouTube player here with
+// postMessage; YouTube sees this page's address. Messages: {cowyt:1, rid, c:'hello'|'make'|'call'|'destroy', ...}.
+(function () {
+  var host = null, rid = null, P = null, ready = false, apiReady = false, pend = null, gen = 0, lastSnap = '';
+  var ST = document.getElementById('st');
+  var OK = { playVideo: 1, pauseVideo: 1, stopVideo: 1, nextVideo: 1, previousVideo: 1, playVideoAt: 1, seekTo: 1, setVolume: 1, mute: 1, unMute: 1, setShuffle: 1, setLoop: 1, loadVideoById: 1, cueVideoById: 1, loadPlaylist: 1, cuePlaylist: 1 };
+  function status(t) { ST.textContent = t; }
+  function send(m) { m.cowyt = 1; m.rid = rid; m.rv = 1; try { if (host) host.postMessage(m, '*'); else { var w = window; while (w !== w.parent) { w = w.parent; w.postMessage(m, '*'); } } } catch (e) { } }
+  function snap(force) {
+    if (!P || !ready) return;
+    var s = {};
+    try { s.st = P.getPlayerState(); s.t = P.getCurrentTime() || 0; s.d = P.getDuration() || 0; s.i = P.getPlaylistIndex(); s.pl = P.getPlaylist() || null;
+      var v = P.getVideoData() || {}; s.vd = { title: v.title || '', video_id: v.video_id || '', author: v.author || '' }; s.vol = P.getVolume(); s.mu = P.isMuted(); } catch (e) { }
+    var k = JSON.stringify(s); if (!force && k === lastSnap) return; lastSnap = k; send({ e: 'snap', s: s });
+  }
+  function make(o) {
+    if (!apiReady) { pend = o; return; }
+    gen++; var g = gen; ready = false; lastSnap = '';
+    if (P) { try { P.destroy(); } catch (e) { } P = null; }
+    var box = document.getElementById('p'); box.innerHTML = ''; var el = document.createElement('div'); box.appendChild(el);
+    var pv = o.playerVars || {};
+    if (location.origin && location.origin !== 'null') { pv.origin = location.origin; pv.widget_referrer = location.href.split('#')[0]; } else { delete pv.origin; delete pv.widget_referrer; }
+    var opt = { width: 200, height: 200, host: 'https://www.youtube.com', playerVars: pv, events: {
+      onReady: function () { if (g !== gen) return; ready = true; status('ready'); send({ e: 'ready' }); snap(true); },
+      onStateChange: function (e) { if (g !== gen) return; snap(true); send({ e: 'state', d: e.data }); },
+      onError: function (e) { if (g !== gen) return; status('error ' + e.data); snap(true); send({ e: 'error', d: e.data }); } } };
+    if (o.videoId) opt.videoId = o.videoId;
+    status('loading player'); P = new YT.Player(el, opt);
+  }
+  window.addEventListener('message', function (ev) {
+    var m = ev.data; if (!m || m.cowyt !== 1 || !m.c || m.e) return;
+    if (ev.source) host = ev.source; if (m.rid != null) rid = m.rid;
+    if (m.c === 'hello') { send({ e: 'hello', api: apiReady, ready: ready, origin: location.origin, href: location.href.split('#')[0] }); if (ready) snap(true); return; }
+    if (m.c === 'make') { make(m.o || {}); return; }
+    if (m.c === 'destroy') { gen++; ready = false; if (P) { try { P.destroy(); } catch (e) { } P = null; } status('idle'); return; }
+    if (m.c === 'call' && P && ready && OK[m.m]) { try { P[m.m].apply(P, m.a || []); } catch (e) { send({ e: 'callerr', m: m.m, x: String(e) }); } snap(true); }
+  });
+  setInterval(function () { snap(false); }, 250);
+  window.onYouTubeIframeAPIReady = function () { apiReady = true; status('YouTube API ready'); send({ e: 'api' }); if (pend) { var o = pend; pend = null; make(o); } };
+  var s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = function () { status('could not reach YouTube'); send({ e: 'apifail' }); };
+  document.head.appendChild(s);
+  send({ e: 'boot', origin: location.origin });
+})();
+</script>
+</body></html>
